@@ -1,0 +1,22 @@
+# Education trial projects
+games/gamify:website,business,education
+lessons/lesson-builder:education
+lessons/javascript:education
+lessons/python:education
+lessons/flask:education
+lessons/java:education
+systems/calendar:business,education
+systems/class_manage:dev,education
+systems/profile:dev,business,education
+systems/login:dev,website,business,education
+systems/microblog:dev,website,business,education
+systems/grades:dev,education
+systems/blogs:dev,education
+systems/topics:dev,website,business,education
+systems/events:dev,business,education
+systems/courses:dev,education
+systems/gamebuilder:dev,website,business,education
+systems/messages:dev,business,education
+systems/ui-builder:website,business,education
+systems/lesson-feedback:dev,education
+systems/help-desk:dev,education
