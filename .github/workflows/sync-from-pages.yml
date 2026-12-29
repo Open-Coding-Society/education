@@ -25,10 +25,12 @@ jobs:
     outputs:
       changed: ${{ steps.sync.outputs.changed }}
       revision: ${{ steps.sync.outputs.revision }}
-      base: ${{ steps.sync.outputs.base }}
+      base: ${{ steps.target.outputs.commit }}
       sha256: ${{ steps.sync.outputs.sha256 }}
     steps:
+      # Its commit is recorded here, before any Pages script runs.
       - uses: actions/checkout@v5
+        id: target
         with:
           ref: main
           path: education
@@ -69,7 +71,6 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
             git diff --cached --stat | tail -1 >> "$GITHUB_STEP_SUMMARY"
             git diff --cached --binary --no-renames > "$RUNNER_TEMP/sync.patch"
-            echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             echo "sha256=$(sha256sum "$RUNNER_TEMP/sync.patch" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           fi
       - name: Keep the changes for the publish job
@@ -101,7 +102,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.build.outputs.base }}
+          ref: main
       - uses: actions/download-artifact@v4
         with:
           name: sync-patch
@@ -110,14 +111,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ needs.build.outputs.revision }}
+          BASE: ${{ needs.build.outputs.base }}
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
           set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$BASE" ]; then
+            echo "::error::main moved during the build; the next sync will pick it up."; exit 1
+          fi
           patch="$RUNNER_TEMP/patch/sync.patch"
           # The hash was recorded before the build ran, so the build can't have changed the patch.
           echo "$SHA256  $patch" | sha256sum --check --quiet
           git apply --index "$patch"
-          if git diff --cached --name-only --no-renames | grep -E '^"?\.github/'; then
+          if git diff --cached --name-only --no-renames HEAD | grep -E '^"?\.github/'; then
             echo "::error::A sync from Pages must not change .github/"; exit 1
           fi
           git config user.name "github-actions[bot]"
