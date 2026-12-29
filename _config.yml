@@ -8,6 +8,7 @@ baseurl: "/education"
 future: true
 default_course: csse
 google_client_id: 65827797404-ccjleg7jg4g2an8ddpmhnlca4ii2gk8q.apps.googleusercontent.com
+school_verification_enabled: false
 spring: true
 ocs_ai_url: https://ai.opencodingsociety.com
 events:
@@ -24,7 +25,7 @@ calendar_ticker:
   days_ahead: 7
   alert_limit_days: 30
 calls:
-  enabled: true
+  enabled: false
 doc_imports:
   spring:
     repo: Open-Coding-Society/spring
@@ -147,3 +148,4 @@ exclude:
 courses_enabled: true
 messages_enabled: true
 profile_enabled: true
+personas_enabled: true

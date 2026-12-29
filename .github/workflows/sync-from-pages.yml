@@ -1,0 +1,89 @@
+# Keeps Education up to date with Pages. Stages the current Pages main with the kit's own
+# scripts, builds and checks the result, commits it to main, then starts the deploy.
+# A failed build or check leaves main and the live site as they were.
+name: Sync from Pages
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-from-pages
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'Open-Coding-Society/education'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          path: education
+      - uses: actions/checkout@v5
+        with:
+          repository: Open-Coding-Society/pages
+          ref: main
+          path: pages
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.1'
+      - name: Stage and sync
+        id: sync
+        run: |
+          set -euo pipefail
+          tools=pages/_projects/systems/ocs-in-a-kit/scripts
+          manifest=.education-managed-files.json
+          cp "education/$manifest" "$RUNNER_TEMP/old.json"
+          ruby "$tools/derivative_stage.rb" education "$RUNNER_TEMP/staged"
+          ruby "$tools/derivative_sync.rb" education "$RUNNER_TEMP/staged" education
+          # Only the files Pages manages, old and new, are ever committed.
+          ruby -rjson -e 'old, new = ARGV.map { |f| JSON.parse(File.read(f)) }; print (old + new).uniq.join("\0"), "\0"' \
+            "$RUNNER_TEMP/old.json" "education/$manifest" > "$RUNNER_TEMP/managed"
+          cd education
+          ruby -e '
+            tracked = IO.popen(%w[git ls-files -z], &:read).split("\0")
+            paths = File.binread(ARGV[0]).split("\0").select { |p| File.file?(p) || tracked.include?(p) }
+            File.binwrite(ARGV[0], paths.join("\0") + "\0")' "$RUNNER_TEMP/managed"
+          git add -f -A --pathspec-from-file="$RUNNER_TEMP/managed" --pathspec-file-nul
+          revision=$(git -C ../pages rev-parse HEAD)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Education already matches Pages $revision." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --cached --stat | tail -1 >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Install Ruby dependencies
+        if: steps.sync.outputs.changed == 'true'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.1'
+          working-directory: education
+          bundler-cache: true
+      - name: Build and check Education
+        if: steps.sync.outputs.changed == 'true'
+        working-directory: education
+        run: .github/scripts/build-site.sh
+      - name: Commit to main and deploy
+        if: steps.sync.outputs.changed == 'true'
+        working-directory: education
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ steps.sync.outputs.revision }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Update Education from Pages $REVISION"
+          git push origin HEAD:main
+          # A push made with GITHUB_TOKEN doesn't start other workflows, so start the deploy here.
+          gh workflow run jekyll.yml --ref main
+          echo "Synced to Pages $REVISION and started the deploy." >> "$GITHUB_STEP_SUMMARY"
