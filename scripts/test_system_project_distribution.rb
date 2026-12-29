@@ -378,14 +378,18 @@ class SystemProjectDistributionTest < Minitest::Test
       end
 
       FileUtils.mkdir_p(File.join(workspace, "_layouts"))
-      FileUtils.mkdir_p(File.join(workspace, "_includes/aesthetihawk"))
+      FileUtils.mkdir_p(File.join(workspace, "_includes/opencsplus"))
       %w[sidebar.html sidebar-list.html].each do |name|
-        FileUtils.cp(File.join(ROOT, "_includes/aesthetihawk", name), File.join(workspace, "_includes/aesthetihawk"))
+        FileUtils.cp(File.join(ROOT, "_includes/opencsplus", name), File.join(workspace, "_includes/opencsplus"))
       end
       File.write(File.join(workspace, "_layouts/opencsplus.html"),
-                 "---\n---\n{% include aesthetihawk/sidebar.html %}{% include aesthetihawk/sidebar.html id_prefix='phone-' %}{{ content }}")
+                 "---\n---\n{% include opencsplus/sidebar.html %}{% include opencsplus/sidebar.html id_prefix='phone-' %}{{ content }}")
       File.write(File.join(workspace, "toolkit.md"), "---\nlayout: opencsplus\npermalink: /toolkit/\n---\nToolkit\n")
+      File.write(File.join(workspace, "calendar.md"), "---\npermalink: /calendar\n---\nCalendar\n")
       [true, false].each do |spring|
+        # Only the first site has a capstone page.
+        capstone = File.join(workspace, "capstone.md")
+        spring ? File.write(capstone, "---\npermalink: /capstone/\n---\nCapstone\n") : FileUtils.rm(capstone)
         site = Jekyll::Site.new(Jekyll.configuration(
           "source" => workspace, "destination" => File.join(workspace, "_site"), "config" => [],
           "plugins_dir" => [], "quiet" => true, "baseurl" => "/preview", "spring" => spring,
@@ -403,7 +407,10 @@ class SystemProjectDistributionTest < Minitest::Test
         assert_equal spring ? 1 : 0, profile.css(".gist-connection").size
         [profile, Nokogiri::HTML(site.pages.find { |page| page.url == "/toolkit/" }.output)].each do |document|
           assert_equal 2, document.css('[data-sidebar-role="default"] a[href="/preview/profile"]').size
-          assert_equal 2, document.css('[data-sidebar-role="mentor"] a[href="/preview/capstone/"]').size
+          # Optional items: this site has a calendar page and no dashboard page.
+          assert_equal 2, document.css('[data-sidebar-role="default"] a[href="/preview/calendar"]').size
+          assert_empty document.css('a[href="/preview/dashboard"]')
+          assert_equal spring ? 2 : 0, document.css('[data-sidebar-role="mentor"] a[href="/preview/capstone/"]').size
           assert_empty document.css('[data-sidebar-role="mentor"] a[href="/preview/student/bathroom_pass"]')
         end
       end
