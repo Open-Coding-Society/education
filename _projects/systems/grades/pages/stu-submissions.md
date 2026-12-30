@@ -138,6 +138,19 @@ permalink: /student/submissions
     function disableGroupSubmit() {
         document.getElementById("group-submit").style.display = "none";
     }
+    const LINK_TYPES = ['link', 'code', 'github_issue'];
+
+    // Spring takes a submission as an object whose type is the assignment's own.
+    function buildContent(assignment, text) {
+        const type = String(assignment.assignmentType || '').trim().toLowerCase();
+        return LINK_TYPES.includes(type) ? { type, url: text } : { type, text };
+    }
+
+    function contentText(content) {
+        if (!content || typeof content === 'string') return content;
+        return content.url || content.text || content.filename || JSON.stringify(content);
+    }
+
     function Submit() {
         let urllink_submit = javaURI + "/api/submissions/submit/";
         const submissionContent = document.getElementById('submissionContent').value;
@@ -145,6 +158,11 @@ permalink: /student/submissions
         getUserId();
         if (userId == -1) {
             alert("Please login first");
+            return;
+        }
+        const assignment = assignments[assignIndex - 1];
+        if (String(assignment.assignmentType || '').trim().toLowerCase() === 'file') {
+            alert("This assignment takes a file. Upload it from the assignment's own page.");
             return;
         }
         const studentId = userId;
@@ -158,7 +176,7 @@ permalink: /student/submissions
         console.log(deadlineDate - now);
 
         const submissionData = {
-            content: submissionContent,
+            content: buildContent(assignment, submissionContent.trim()),
             comment: comment,
             isLate: deadlineDate - now < 0
         };
@@ -324,17 +342,17 @@ permalink: /student/submissions
         submissions.forEach(submission => {
             const row = document.createElement('tr');
             console.log(submission.assignment?.id + " " + assignIndex + "$$$$$");
-            if (submission.assignment?.id == assignIndex) {
+            if (assignIndex > 0 && submission.assignment?.id === assignments[assignIndex - 1].id) {
                 console.log("SKIBBBB");
                 const contentCell = document.createElement('td');
-                contentCell.textContent = submission.content || 'N/A';
+                contentCell.textContent = contentText(submission.content) || 'N/A';
                 contentCell.className = 'py-2 px-4 text-white-700';
                 row.appendChild(contentCell);
 
                 const gradeCell = document.createElement('td');
-                gradeCell.textContent = submission.grade || 'Ungraded';
+                gradeCell.textContent = submission.grade ?? 'Ungraded';
                 gradeCell.className = 'py-2 px-4 font-medium';
-                if (submission.grade) {
+                if (submission.grade != null) {
                     gradeCell.classList.add('text-blue-600');
                 } else {
                     gradeCell.classList.add('text-white-500');

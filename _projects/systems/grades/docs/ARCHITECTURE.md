@@ -86,6 +86,13 @@ teacher links (`audience`). The `created-assignments` section is labelled
 On `/submissions` with no hash, teachers and admins open it and everyone else opens
 My Submissions. Every section starts hidden until the role is known.
 
+## Due soon
+
+My Submissions opens with what the student's courses have due in the next 14 days and what is
+overdue and not handed in (`js/submissions/due-soon.js`), from Spring's
+`GET /api/assignments/upcoming`. The section stays hidden when there is nothing due or the list
+can't be read. Test: `node --test tests/due_soon.test.mjs`.
+
 ## Teacher Dashboard
 
 The `created-assignments` section of `/submissions`
@@ -105,6 +112,7 @@ The `created-assignments` section of `/submissions`
 | `dashboard-creator-picker.js` | The "Created by" search box and its suggestions |
 | `dashboard-incoming.js`, `dashboard-lessons.js`, `dashboard-analytics.js` | Tab bodies (HTML strings) |
 | `submission-detail.js` | The View modal: content, AI summary, grading, Save & next |
+| `submissions-csv.js` | Incoming's Download CSV: every filtered submission, on all pages |
 | `similarity.js` | Teachers' Check similarity modal: Spring requests, polling, results and Compare |
 
 Data sources: Spring's `/api/assignments/managed` and `/api/assignment-submission-view/managed`.

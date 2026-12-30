@@ -423,7 +423,7 @@ export default class Leaderboard {
 
         // Fetch existing data from backend
         this.fetchElementaryLeaderboard().then(() => {
-            this.showElementaryForm();
+            if (this.mode === 'elementary') this.showElementaryForm();
         });
     }
 
@@ -661,6 +661,8 @@ export default class Leaderboard {
             })
             .then(data => {
                 console.log('Received data:', data);
+                // The player may have gone back while this was loading
+                if (this.mode !== 'elementary') return;
                 console.log('Number of entries:', data.length);
                 
                 // Transform backend data to frontend format
@@ -682,6 +684,7 @@ export default class Leaderboard {
             })
             .catch(error => {
                 console.error('Error fetching leaderboard:', error);
+                if (this.mode !== 'elementary') return;
                 // Check for authentication errors (401 or 403 status)
                 if (error.message && (error.message.includes('401') || error.message.includes('403'))) {
                     const list = document.getElementById('leaderboard-list');
@@ -795,10 +798,10 @@ export default class Leaderboard {
     }
 
     fetchLeaderboard() {
-        if (this.mode !== 'dynamic') return;
+        if (this.mode !== 'dynamic') return Promise.resolve();
 
         const list = document.getElementById('leaderboard-list');
-        if (!list) return;
+        if (!list) return Promise.resolve();
         
         // If backend unavailable, load local scores
         if (!this.hasBackend) {
@@ -810,19 +813,22 @@ export default class Leaderboard {
                 timestamp: e.timestamp
             }));
             this.displayLeaderboard(transformed);
-            return;
+            return Promise.resolve();
         }
 
-        fetch(`${javaURI}/api/events/SCORE_COUNTER`, fetchOptions)
+        return fetch(`${javaURI}/api/events/SCORE_COUNTER`, fetchOptions)
             .then(res => {
                 if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
                 return res.json();
             })
             .then(data => {
+                // The player may have gone back while this was loading
+                if (this.mode !== 'dynamic') return;
                 this.displayLeaderboard(data);
             })
             .catch(err => {
                 console.error('Error fetching dynamic leaderboard:', err);
+                if (this.mode !== 'dynamic') return;
                 // Check for authentication errors (401 or 403 status)
                 if (err.message && (err.message.includes('401') || err.message.includes('403'))) {
                     list.innerHTML = `<p class="error">Please login to access this feature.</p>`;

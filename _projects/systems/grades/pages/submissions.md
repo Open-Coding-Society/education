@@ -25,6 +25,7 @@ opencsplus: true
 
             <!-- My Submissions tab content -->
             <div id="tab-content-my-submissions" data-section="my-submissions" class="tab-content hidden ocs__tabs-panel">
+                <section id="due-soon" aria-label="Due soon" hidden></section>
                 <div id="my-submissions-loading" class="ocs__loading">
                     <div class="ocs__spinner"></div>
                     <p class="ocs__text">Loading submissions...</p>
@@ -189,6 +190,7 @@ opencsplus: true
         filePetition, formatBatchSummary, gradePills, hasManualOverride, isFinal, parseGradeInput,
         readGradingResponse, requestAiRegrade, runBatchGradingAction, saveManualGrade, showGradingHistory
     } from '{{ site.baseurl }}/assets/js/projects/grades/submissions/grading.js';
+    import { mountDueSoon } from '{{ site.baseurl }}/assets/js/projects/grades/submissions/due-soon.js';
     import { followSectionHash } from '{{ site.baseurl }}/assets/js/pages/viewer/section-navigation.js';
 
     const apiUrl = `${javaURI}/api/assignment-submission-view/list`;
@@ -241,6 +243,8 @@ opencsplus: true
             await checkAdminStatus();
             setupSections();
             mountRequirementsSection();
+            // Not awaited: the list below doesn't wait for it
+            mountDueSoon({ root: document.getElementById('due-soon'), javaURI, fetchOptions, escapeHtml, baseUrl: '{{ site.baseurl }}' });
             await Promise.all([loadSubmissions(), creatorDashboard.load(currentUsername, { isTeacher: isAdmin })]);
             setupFilters();
             setupEditModal();
@@ -776,8 +780,11 @@ opencsplus: true
         status.style.color = type === 'error' ? 'rgb(248, 113, 113)' : type === 'success' ? 'rgb(134, 239, 172)' : '#9ca3af';
     }
 
-    function getNextSummaryBatch() {
-        return allSubmissions.filter(submission => !submission.aiSummary).slice(0, MAX_SUMMARY_BATCH_ITEMS);
+    // Submissions still without a summary, except those this run already tried
+    function getNextSummaryBatch(triedIds) {
+        return allSubmissions
+            .filter(submission => !submission.aiSummary && !triedIds.has(submission.id))
+            .slice(0, MAX_SUMMARY_BATCH_ITEMS);
     }
 
     // Kept well under nginx's default 1MB request-body cap (which production is
@@ -917,6 +924,7 @@ opencsplus: true
         let totalSaved = 0;
         let totalAttempted = 0;
         let totalSkippedForSize = 0;
+        const triedIds = new Set();
 
         const rerender = () => {
             applyFilters();
@@ -924,8 +932,9 @@ opencsplus: true
 
         try {
             while (true) {
-                const batch = getNextSummaryBatch();
+                const batch = getNextSummaryBatch(triedIds);
                 if (batch.length === 0) break;
+                batch.forEach(submission => triedIds.add(submission.id));
 
                 batchNum++;
                 setSummarizeStatus(

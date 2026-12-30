@@ -71,6 +71,10 @@ active_tab: calendar
             <input id="calendar-filter-end" type="date" class="ocs__input" title="Filter to date" />
         </label>
     </div>
+    <div class="calendar-export-row">
+        <button type="button" id="calendar-export" class="ocs__btn small"><i class="fas fa-download" aria-hidden="true"></i> Download .ics</button>
+        <span id="calendar-export-status" class="ocs__text" role="status">Every event that matches your filters, for Google Calendar, Apple Calendar or Outlook.</span>
+    </div>
     <div id="calendar" class="calendar-stage"></div>
 </section>
 
@@ -363,6 +367,7 @@ active_tab: calendar
     import { normalizeDocUrl, splitLinkedDoc, joinLinkedDoc, readDocLaunchParams } from '{{site.baseurl}}/assets/js/projects/calendar/CalendarDocLinks.js';
     import { CalendarSafeHtml } from '{{site.baseurl}}/assets/js/projects/calendar/CalendarSafeHtml.js';
     import { CalendarAlerts } from '{{site.baseurl}}/assets/js/projects/calendar/CalendarAlerts.js';
+    import { CalendarExport } from '{{site.baseurl}}/assets/js/projects/calendar/CalendarExport.js';
 
     // ─── Auth helpers ───────────────────────────────────────────────
     let javaAuthenticated = true;
@@ -427,7 +432,9 @@ active_tab: calendar
     let calendar = null;
 
     function formatDate(dateInput) {
-        const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
+        // A bare "YYYY-MM-DD" reads as UTC midnight, the day before in the Americas; read it as a local day.
+        const day = typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput) ? `${dateInput}T00:00:00` : dateInput;
+        const date = day instanceof Date ? day : new Date(day);
         if (Number.isNaN(date.getTime())) {
             return '';
         }
@@ -468,9 +475,7 @@ active_tab: calendar
         if (!listEl || !emptyEl) return;
 
         const tasks = getCsPathwayEvents().sort((a, b) => {
-            const da = formatDate(a.start) || '';
-            const db = formatDate(b.start) || '';
-            return da.localeCompare(db);
+            return String(a.start || '').localeCompare(String(b.start || ''));
         });
 
         if (tasks.length === 0) {
@@ -610,6 +615,15 @@ active_tab: calendar
         return s ? String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\"/g, "&quot;").replace(/'/g, "&#039;") : '';
     }
 
+    // Spring sends an issue's group ids as a list; older answers had the list as JSON text.
+    function assignedGroupIds(issue) {
+        let ids = issue?.assignedGroups;
+        if (typeof ids === 'string') {
+            try { ids = JSON.parse(ids); } catch (e) { return []; }
+        }
+        return Array.isArray(ids) ? ids.map(String) : [];
+    }
+
     function getCurrentIssueAuthor() {
         return (window.user && (window.user.uid || window.user.name)) || '';
     }
@@ -673,6 +687,11 @@ active_tab: calendar
         if (!value) return null;
         const parsed = new Date(value);
         return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+
+    // The group filters' options carry a group's id; events and issues store its name.
+    function groupNameFor(value) {
+        return String((window.groupNamesById && window.groupNamesById[value]) || value).toLowerCase();
     }
 
     function getCalendarEventFilterValues() {
@@ -1150,19 +1169,14 @@ active_tab: calendar
             if (el.eventId) el.eventId.value = issue.eventId || '';
             if (el.tags) el.tags.value = normalizeTags(issue.tags).join(', ');
 
-            // Set assigned groups if available
+            // Select this issue's groups; with none, the placeholder
             const groupSelect = document.getElementById('issue-assigned-groups');
-            if (groupSelect && issue.assignedGroups) {
-                try {
-                    const assignedGroups = JSON.parse(issue.assignedGroups);
-                    if (Array.isArray(assignedGroups)) {
-                        Array.from(groupSelect.options).forEach(opt => {
-                            opt.selected = assignedGroups.includes(opt.value);
-                        });
-                    }
-                } catch (e) { /* Skip if not valid JSON */ }
-            } else if (groupSelect) {
-                groupSelect.selectedIndex = 0;
+            if (groupSelect) {
+                const assignedGroups = assignedGroupIds(issue);
+                Array.from(groupSelect.options).forEach(opt => {
+                    opt.selected = assignedGroups.includes(opt.value);
+                });
+                if (!groupSelect.selectedOptions.length) groupSelect.selectedIndex = 0;
             }
 
             if (el.saveBtn) el.saveBtn.textContent = 'Update Issue';
@@ -1193,7 +1207,8 @@ active_tab: calendar
                 .filter(issue => !startFilter || !issue.createdAt || issue.createdAt.slice(0, 10) >= startFilter)
                 .filter(issue => !endFilter || !issue.createdAt || issue.createdAt.slice(0, 10) <= endFilter)
                 .filter(issue => !authorFilter || String(issue.author || '').toLowerCase().includes(authorFilter))
-                .filter(issue => !groupFilter || String(issue.groupName || '').toLowerCase().includes(groupFilter))
+                .filter(issue => !groupFilter || String(issue.groupName || '').toLowerCase() === groupNameFor(groupFilter)
+                    || (Array.isArray(issue.assignedGroups) && issue.assignedGroups.map(String).includes(groupFilter)))
                 .filter(issue => !tagsFilter.length || tagsFilter.every(tag => normalizeTags(issue.tags).some(item => item.toLowerCase().includes(tag.toLowerCase()))))
                 .filter(issue => {
                     if (!query) return true;
@@ -1554,7 +1569,8 @@ active_tab: calendar
                     const evtPeriod = String(event.period || (event.extendedProps && event.extendedProps.period) || '').toLowerCase();
                     const groupName = String(selectedGroup?.name || '').toLowerCase();
                     const groupCourse = String(selectedGroup?.course || '').toLowerCase();
-                    return evtGroup.includes(groupName) || evtPeriod.includes(groupCourse) || evtGroup.includes(selectedGroupId.toLowerCase());
+                    // A group without a course (or a name) matches nothing by it: every string includes ''.
+                    return Boolean((groupName && evtGroup === groupName) || (groupCourse && evtPeriod === groupCourse));
                 });
             } else if (filterMode === 'my-groups' && userGroups.length > 0) {
                 const myGroupNames = getUserGroupNames();
@@ -1610,6 +1626,7 @@ active_tab: calendar
                 if (filterValues.type && filterValues.type !== eventType) return false;
                 if (filterValues.group) {
                     const fv = String(filterValues.group);
+                    const wantedGroup = groupNameFor(fv);
                     // Check assignedGroups JSON array (by id) OR fallback to matching groupName/period text
                     let assignedOk = false;
                     try {
@@ -1620,7 +1637,7 @@ active_tab: calendar
                         }
                     } catch (e) { assignedOk = false; }
                     const groupText = String(ext.groupName || event.groupName || ext.period || event.period || '').toLowerCase();
-                    if (!(assignedOk || groupText.includes(fv.toLowerCase()))) return false;
+                    if (!(assignedOk || groupText === wantedGroup)) return false;
                 }
                 if (filterValues.start && eventDate && eventDate < filterValues.start) return false;
                 if (filterValues.end && eventDate && eventDate > filterValues.end) return false;
@@ -2100,7 +2117,7 @@ active_tab: calendar
         // ── Make Break button ───────────────────────────────────────
         document.getElementById("makeBreakButton").onclick = function () {
             const breakDate = document.getElementById("editDate").value;
-            const breakTitle = document.getElementById("editTitle").innerHTML.trim();
+            const breakTitle = document.getElementById("editTitle").textContent.trim();
             const breakDescription = CalendarSafeHtml.editorHtml(document.getElementById("editDescription"));
             if (!breakDate) { alert("Please select a date for the break!"); return; }
             if (!breakTitle) { alert("Please enter a name for the break!"); return; }
@@ -2169,6 +2186,14 @@ active_tab: calendar
             document.getElementById('calendar-filter-source')?.addEventListener('change', () => {
                 const value = document.getElementById('calendar-filter-source')?.value || 'all';
                 setSourceFilter(value);
+            });
+
+            // The events on the calendar now, every month of them, so the filters and group buttons choose what's in the file
+            document.getElementById('calendar-export')?.addEventListener('click', () => {
+                const shown = calendar ? CalendarExport.exportable(calendar.getEvents()) : [];
+                if (shown.length) CalendarExport.download(CalendarExport.toIcs(shown), 'ocs-calendar.ics');
+                document.getElementById('calendar-export-status').textContent = shown.length
+                    ? `Downloaded ${shown.length} event${shown.length === 1 ? '' : 's'}.` : 'No events match your filters.';
             });
 
             document.getElementById('cs-pathway-show-calendar')?.addEventListener('click', () => {
@@ -2754,10 +2779,12 @@ active_tab: calendar
 
                 // Build a lookup for group labels by id for display elsewhere
                 window.allGroupsById = {};
+                window.groupNamesById = {};
                 groups.forEach(group => {
                     const value = String(group.id || group.name || '');
                     const label = `Period ${group.period || ''} - ${group.name || ''}`;
                     window.allGroupsById[value] = label;
+                    window.groupNamesById[value] = group.name || '';
 
                     if (issueGroupSelect) {
                         const opt = document.createElement('option');
@@ -2806,12 +2833,10 @@ active_tab: calendar
 
             // For each issue, if assignedGroups contains any of user's group ids and user hasn't starred it, star it
             for (const issue of calendarIssues) {
-                if (!issue || !issue.assignedGroups) continue;
-                let assigned = [];
-                try { assigned = JSON.parse(issue.assignedGroups); } catch (e) { assigned = []; }
-                if (!Array.isArray(assigned) || assigned.length === 0) continue;
+                const assigned = assignedGroupIds(issue);
+                if (assigned.length === 0) continue;
 
-                const matches = assigned.map(String).some(a => userGroupIds.has(a));
+                const matches = assigned.some(a => userGroupIds.has(a));
                 if (!matches) continue;
 
                 // If already starred by user, skip
@@ -2860,7 +2885,8 @@ active_tab: calendar
         // A link stops at its first "<" as well as its ">": without that, a description full of links
         // that never close is read to the end again from every "<http:".
         processed = processed.replace(/<((https?|ftp|mailto):[^|<>]+)(?:\|([^<>]+))?>/g, (m, url, p, t) => { links.push({url, linkText: t || url}); return `%%LK${links.length-1}%%`; });
-        processed = processed.replace(/(\*)([^*]+)\1/g, '<strong>$2</strong>').replace(/(_)([^_]+)\1/g, '<em>$2</em>').replace(/(~)([^~]+)\1/g, '<del>$2</del>');
+        // Like Slack, _italics_ start and end at a word's edge, so a link or name with underscores stays whole.
+        processed = processed.replace(/(\*)([^*]+)\1/g, '<strong>$2</strong>').replace(/(?<![\p{L}\p{N}_\/])_([^_]+)_(?![\p{L}\p{N}_])/gu, '<em>$1</em>').replace(/(~)([^~]+)\1/g, '<del>$2</del>');
         // A description can say "%%LK0%%" itself. A placeholder with no code or link behind it stays as
         // typed: looking up a link that isn't there used to throw, so the event's window never opened.
         processed = processed.replace(/%%CB(\d+)%%/g, (m, i) => codeBlocks[i] === undefined ? m : `<pre><code>${escapeHtml(codeBlocks[i])}</code></pre>`);
