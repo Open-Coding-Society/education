@@ -21,3 +21,4 @@ systems/messages:dev,business,education
 systems/ui-builder:website,business,education
 systems/lesson-feedback:dev,education
 systems/help-desk:dev,education
+systems/tour:dev,website,business,education
