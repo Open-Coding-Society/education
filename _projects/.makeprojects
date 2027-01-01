@@ -18,6 +18,7 @@ systems/events:dev,business,education
 systems/courses:dev,education
 systems/gamebuilder:dev,website,business,education
 systems/messages:dev,business,education
+systems/calls:dev,business,education
 systems/ui-builder:website,business,education
 systems/lesson-feedback:dev,education
 systems/help-desk:dev,education

@@ -25,7 +25,7 @@ calendar_ticker:
   days_ahead: 7
   alert_limit_days: 30
 calls:
-  enabled: false
+  enabled: true
 doc_imports:
   spring:
     repo: Open-Coding-Society/spring
