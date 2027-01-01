@@ -16,8 +16,12 @@ for page in index.html profile.html login.html navigation/courses/index.html gra
   assets/js/projects/messages/messages-page.js; do
   test -f "_site/$page" || { echo "::error::Missing from the built site: $page"; exit 1; }
 done
+# Calls comes from Pages, so its page is only expected once a sync has brought it in.
+if grep -Eq '^systems/calls(:|$)' _projects/.makeprojects && ! test -f _site/calls/index.html; then
+  echo "::error::Missing from the built site: calls/index.html"; exit 1
+fi
 grep -Fq 'href="/education/flask/api"' _site/flask.html || { echo "::error::Links don't use the /education base path"; exit 1; }
-if grep -Eq '^(games/cs-pathway|systems/(onboarding|calls))(:|$)' _projects/.makeprojects; then
+if grep -Eq '^(games/cs-pathway|systems/onboarding)(:|$)' _projects/.makeprojects; then
   echo "::error::A project that Education leaves out was selected"; exit 1
 fi
 ruby -ryaml -e '
