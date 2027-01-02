@@ -6,10 +6,11 @@ import vm from 'node:vm';
 import { FlaskSession, SpringSession } from '../js/session.js';
 import { fakeBackend, refuse, unreachable } from './fake-backend.mjs';
 
-// The header passes the dashboard's FormatConverter, which turns Spring's saved preferences into the
-// theme engine's shape (null when no colors are saved). Its module reads window as it loads.
+// The header passes the two classes that keep a student's theme and runner work in the browser. The
+// preferences module reads window as it loads.
 globalThis.window ??= {};
-const { FormatConverter } = await import('../../../../assets/js/pages/dashboard/preferences.js');
+const { FormatConverter, PreferencesStore } = await import('../../../../assets/js/pages/dashboard/preferences.js');
+const { StorageManager } = await import('../../runners/js/core/StorageManager.js');
 
 // navbar-login.js imports nothing, so it runs in a vm whose globals are a fake page. A module is
 // strict, so the vm runs it in strict mode too: a write to an undeclared variable throws, as in the
@@ -19,7 +20,8 @@ const ada = { uid: 'adalovelace', name: 'Ada Lovelace', roles: [{ name: 'Student
 
 // The parts of the site header the navbar touches: #loginArea (whose account menu button shows
 // the name, as the browser would parse it), the .trigger nav and its course link.
-function fakePage() {
+// `runners` are the datasets of the page's runners.
+function fakePage(runners = []) {
   const listeners = {};
   const button = { textContent: '', title: '', addEventListener() {}, contains: () => false };
   const menu = { added: [], prepend(link) { this.added.push(link); }, classList: { toggle() {}, add() {} }, contains: () => false };
@@ -37,7 +39,7 @@ function fakePage() {
   const document = {
     addEventListener: (type, listener) => { (listeners[type] ||= []).push(listener); },
     querySelector: (selector) => ({ '#loginArea': loginArea, '.trigger': { querySelectorAll: () => [courseLink] } })[selector] ?? null,
-    querySelectorAll: () => [courseLink],
+    querySelectorAll: (selector) => (selector === '[data-storage-key]' ? runners.map((dataset) => ({ dataset })) : [courseLink]),
     createElement: () => ({ href: '', textContent: '' }),
   };
   return { document, listeners, loginArea, button, menu };
@@ -48,32 +50,40 @@ function fakePage() {
 // browser's localStorage already holds, and `classes` is Flask's list of the student's classes.
 // Everything printed to the console while the navbar starts is kept in `printed`: the navbar's
 // own logs, and those of the session it was given, which runs outside the vm.
-async function startNavbar({ session, spring = null, preferences, saved = {}, classes = [], courseEnabled = true, profileEnabled = true }) {
-  const page = fakePage();
+async function startNavbar({ session, spring = null, preferences, saved = {}, classes = [], courseEnabled = true, profileEnabled = true, runners }) {
+  const page = fakePage(runners);
   const theme = { applied: [], resets: 0, applyPreferences(prefs) { this.applied.push(prefs); }, resetPreferences() { this.resets += 1; } };
-  const window = { location: { href: 'https://site.test/preview/' }, SitePreferences: theme };
+  let reloads = 0;
+  const window = { location: { href: 'https://site.test/preview/', reload: () => { reloads += 1; } }, SitePreferences: theme };
   const fetched = [];
   const storage = new Map(Object.entries(saved));
+  const methods = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) };
+  const localStorage = new Proxy({}, { // like a browser's, its keys are properties too
+    get: (_, key) => methods[key] ?? storage.get(key), set: (_, key, value) => storage.set(key, value),
+    ownKeys: () => [...storage.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+  });
   const returns = [];
   const printed = [];
   const print = (...args) => printed.push(args.map((arg) => (typeof arg === 'string' ? arg : inspect(arg, { depth: null }))).join(' '));
+  const fetch = async (url, options) => {
+    fetched.push({ url, options });
+    if (url.endsWith('/api/user/class')) return { ok: true, json: async () => ({ class: classes }) };
+    if (url.endsWith('/api/user/preferences') && preferences) return { ok: true, json: async () => preferences };
+    return { ok: false, status: 404 };
+  };
+  // The navbar itself gets no localStorage: only the two classes may use it.
   const context = vm.createContext({
-    document: page.document, window, console: { log: print, info: print, debug: print, warn: print, error: print }, setTimeout,
-    localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) },
-    fetch: async (url, options) => {
-      fetched.push({ url, options });
-      if (url.endsWith('/api/user/class')) return { ok: true, json: async () => ({ class: classes }) };
-      if (url.endsWith('/api/user/preferences') && preferences) return { ok: true, json: async () => preferences };
-      return { ok: false, status: 404 };
-    },
+    document: page.document, window, console: { log: print, info: print, debug: print, warn: print, error: print }, setTimeout, fetch,
   });
+  Object.assign(globalThis, { window, fetch });
+  Object.defineProperty(globalThis, 'localStorage', { value: localStorage, configurable: true });
   const realConsole = { log: console.log, info: console.info, debug: console.debug, warn: console.warn, error: console.error };
   Object.assign(console, { log: print, info: print, debug: print, warn: print, error: print });
   try {
     vm.runInContext(source, context);
     context.startNavbarLogin({
       session, spring, baseurl: '/preview', pythonURI: 'http://flask.test', fetchOptions: {},
-      addLoginReturn: (...args) => returns.push(args), FormatConverter,
+      addLoginReturn: (...args) => returns.push(args), StorageManager, PreferencesStore,
       courseEntry: courseEnabled ? { savedCourse: () => null, selectEntryCourse: (classes, saved, fallback) => fallback, courseEntryUrl: (base, course) => `${base}/navigation/courses/${course}/` } : null,
       profileEnabled,
     });
@@ -82,7 +92,7 @@ async function startNavbar({ session, spring = null, preferences, saved = {}, cl
   } finally {
     Object.assign(console, realConsole);
   }
-  return { ...page, window, fetched, storage, returns, printed };
+  return { ...page, window, fetched, storage, returns, printed, reloads };
 }
 
 const springBackend = { baseUrl: 'http://spring.test', fetchOptions: { credentials: 'include' } };
@@ -185,6 +195,55 @@ test("the navbar keeps a theme this browser had before anyone's sign-in was sync
   assert.equal(storage.get('sitePreferencesOwner'), 'adalovelace');
   assert.equal(storage.get('sitePreferences'), '{"bg":"#000000"}');
   assert.equal(window.SitePreferences.resets, 0);
+});
+
+// A visit to a lesson: the key its runner saves under, and how often the page starts again.
+async function lesson(user, saved) {
+  const runners = [{ storageKey: '_lesson_questions' }];
+  const { storage, reloads } = await startNavbar({ session: new FlaskSession({ flask: fakeBackend({ 'GET /api/id': user }) }), saved: Object.fromEntries(saved), runners });
+  return { key: runners[0].storageKey, storage, reloads };
+}
+const grace = { uid: 'grace', name: 'Grace Hopper' };
+const NOBODY = refuse(401, null, 'GET', '/api/id');
+
+test('each student saves under their own user ID, and a page that shows somebody else starts again once', async () => {
+  const before = new Map([['runnersSaveAs', 'adalovelace'], ['adalovelace:_lesson_questions', 'A'], ['_lesson_questions', 'from before']]);
+  for (const reply of [ada, NOBODY, unreachable()]) { // a login that ran out, or Flask away, keeps her work on the page
+    const { key, reloads } = await lesson(reply, before);
+    assert.deepEqual([key, reloads], ['adalovelace:_lesson_questions', 0]);
+  }
+  const first = await lesson(grace, before);
+  assert.equal(first.reloads, 1);
+  const second = await lesson(grace, first.storage);
+  assert.deepEqual([second.key, second.reloads, second.storage.get(second.key)], ['grace:_lesson_questions', 0, undefined], 'nothing of Ada, or of nobody knows whom');
+  assert.equal(second.storage.get('adalovelace:_lesson_questions'), 'A');
+});
+
+test('a page that opened as a guest starts again, also when another tab was first to note who signed in', async () => {
+  await lesson(NOBODY, new Map());
+  localStorage.setItem('runnersSaveAs', 'adalovelace');
+  assert.equal(StorageManager.signIn('adalovelace'), true);
+});
+
+test('what a student did before signing in becomes theirs, but never replaces what they have', async () => {
+  const guest = await lesson(NOBODY, new Map([['grace:_lesson_code', 'hers'], ['guest:_lesson_code', 'new']]));
+  assert.deepEqual([guest.key, guest.reloads], ['guest:_lesson_questions', 0]);
+  const { storage } = await lesson(grace, (await lesson(grace, guest.storage.set(guest.key, 'B'))).storage);
+  assert.deepEqual([storage.get('grace:_lesson_questions'), storage.get('grace:_lesson_code')], ['B', 'hers']);
+  assert.deepEqual([...storage.keys()].filter((key) => key.startsWith('guest:')), []);
+});
+
+test('a strange answer about who is signed in changes nothing, and a logout ends with no ID', async () => {
+  const { storage, reloads } = await lesson({ message: 'odd' }, new Map());
+  assert.deepEqual([storage.size, reloads], [0, 0]);
+  const signedIn = await lesson(ada, new Map());
+  StorageManager.signOut();
+  assert.equal((await lesson(NOBODY, signedIn.storage)).key, 'guest:_lesson_questions');
+  for (const page of ['../pages/logout.md', '../../microblog/pages/review.md']) {
+    const text = readFileSync(new URL(page, import.meta.url), 'utf8');
+    assert.match(text, /import \{ StorageManager \}[^]*StorageManager\.signOut\(\)/, page);
+    assert.doesNotMatch(text, /localStorage/, page);
+  }
 });
 
 test('the navbar adds the return path to a login link when it is clicked', async () => {

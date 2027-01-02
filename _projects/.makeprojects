@@ -1,5 +1,6 @@
 # Education trial projects
 games/gamify:website,business,education
+games/platformer3x:education
 lessons/lesson-builder:education
 lessons/javascript:education
 lessons/python:education
@@ -13,6 +14,7 @@ systems/login:dev,website,business,education
 systems/microblog:dev,website,business,education
 systems/grades:dev,education
 systems/blogs:dev,education
+systems/runners:dev,website,business,education
 systems/topics:dev,website,business,education
 systems/events:dev,business,education
 systems/courses:dev,education
